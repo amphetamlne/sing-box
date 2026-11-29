@@ -101,34 +101,65 @@ fi
 is_http_port=80
 is_https_port=443
 
-# core ver
-is_core_ver=$($is_core_bin version | head -n1 | cut -d " " -f3)
+if [[ -f $is_core_dir/.compose ]]; then
+    is_compose=1
+    load compose.sh
+    is_core_bin=compose_core_bin
+    is_core_ver=$(compose_exec_core version 2>/dev/null | head -n1 | cut -d " " -f3)
 
-if [[ $(pgrep -f $is_core_bin) ]]; then
-    is_core_status=$(_green running)
-else
-    is_core_status=$(_red_bg stopped)
-    is_core_stop=1
-fi
-if [[ -f $is_caddy_bin && -d $is_caddy_dir && $is_caddy_service ]]; then
-    is_caddy=1
-    if [[ $is_systemd ]]; then
-        [[ -f /lib/systemd/system/caddy.service && ! $(grep '\-\-adapter caddyfile' /lib/systemd/system/caddy.service) ]] && {
-            load systemd.sh
-            install_service caddy
-            systemctl restart caddy &
-        }
-    fi
-    is_caddy_ver=$($is_caddy_bin version | head -n1 | cut -d " " -f1)
-    is_tmp_http_port=$(grep -E '^ {2,}http_port|^http_port' $is_caddyfile | grep -E -o [0-9]+)
-    is_tmp_https_port=$(grep -E '^ {2,}https_port|^https_port' $is_caddyfile | grep -E -o [0-9]+)
-    [[ $is_tmp_http_port ]] && is_http_port=$is_tmp_http_port
-    [[ $is_tmp_https_port ]] && is_https_port=$is_tmp_https_port
-    if [[ $(pgrep -f $is_caddy_bin) ]]; then
-        is_caddy_status=$(_green running)
+    if compose_service_running sing-box; then
+        is_core_status=$(_green running)
     else
-        is_caddy_status=$(_red_bg stopped)
-        is_caddy_stop=1
+        is_core_status=$(_red_bg stopped)
+        is_core_stop=1
+    fi
+
+    if [[ -f $is_caddyfile ]] || compose_service_running caddy; then
+        is_caddy=1
+        is_caddy_ver=$(compose_exec_caddy version 2>/dev/null | head -n1 | cut -d " " -f1)
+        if [[ -f $is_caddyfile ]]; then
+            is_tmp_http_port=$(grep -E '^ {2,}http_port|^http_port' $is_caddyfile | grep -E -o [0-9]+)
+            is_tmp_https_port=$(grep -E '^ {2,}https_port|^https_port' $is_caddyfile | grep -E -o [0-9]+)
+            [[ $is_tmp_http_port ]] && is_http_port=$is_tmp_http_port
+            [[ $is_tmp_https_port ]] && is_https_port=$is_tmp_https_port
+        fi
+        if compose_service_running caddy; then
+            is_caddy_status=$(_green running)
+        else
+            is_caddy_status=$(_red_bg stopped)
+            is_caddy_stop=1
+        fi
+    fi
+else
+    # core ver
+    is_core_ver=$($is_core_bin version | head -n1 | cut -d " " -f3)
+
+    if [[ $(pgrep -f $is_core_bin) ]]; then
+        is_core_status=$(_green running)
+    else
+        is_core_status=$(_red_bg stopped)
+        is_core_stop=1
+    fi
+    if [[ -f $is_caddy_bin && -d $is_caddy_dir && $is_caddy_service ]]; then
+        is_caddy=1
+        if [[ $is_systemd ]]; then
+            [[ -f /lib/systemd/system/caddy.service && ! $(grep '\-\-adapter caddyfile' /lib/systemd/system/caddy.service) ]] && {
+                load systemd.sh
+                install_service caddy
+                systemctl restart caddy &
+            }
+        fi
+        is_caddy_ver=$($is_caddy_bin version | head -n1 | cut -d " " -f1)
+        is_tmp_http_port=$(grep -E '^ {2,}http_port|^http_port' $is_caddyfile | grep -E -o [0-9]+)
+        is_tmp_https_port=$(grep -E '^ {2,}https_port|^https_port' $is_caddyfile | grep -E -o [0-9]+)
+        [[ $is_tmp_http_port ]] && is_http_port=$is_tmp_http_port
+        [[ $is_tmp_https_port ]] && is_https_port=$is_tmp_https_port
+        if [[ $(pgrep -f $is_caddy_bin) ]]; then
+            is_caddy_status=$(_green running)
+        else
+            is_caddy_status=$(_red_bg stopped)
+            is_caddy_stop=1
+        fi
     fi
 fi
 

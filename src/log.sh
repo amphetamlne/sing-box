@@ -37,6 +37,9 @@ log_set() {
         if [[ -f $is_log_dir/access.log ]]; then
             msg "\n 提醒: 按 $(_green Ctrl + C) 退出\n"
             tail -f $is_log_dir/access.log
+        elif [[ $is_compose ]]; then
+            msg "\n 提醒: 按 $(_green Ctrl + C) 退出\n"
+            compose_cmd logs -f --tail=100 sing-box
         else
             err "无法找到 log 文件."
         fi

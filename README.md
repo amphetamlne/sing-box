@@ -45,6 +45,17 @@
 
 安装及使用：https://233boy.com/sing-box/sing-box-script/
 
+# Docker Compose 部署模式
+
+当宿主机已安装 `docker` 与 `docker compose` 时，`install.sh` 会自动使用 **Docker Compose 模式**（[src/compose.yaml](src/compose.yaml)）同时拉起 `sing-box` 与 `caddy` 容器，宿主机不再下载二进制或写入 `systemd`/`OpenRC` 服务：
+
+- 自动检测：`bash install.sh`（检测到 Docker Compose 时默认走容器模式）
+- 强制容器模式：`bash install.sh --compose`
+- 强制原生模式：`bash install.sh --native`
+- 指定版本：`bash install.sh --compose -v v1.11.4`
+
+容器模式下，原有 `sing-box add / change / info / url / qr / start / stop / restart / status / log / update / uninstall` 命令均可正常使用；也可直接使用 `docker compose -f /etc/sing-box/compose.yaml ps|logs` 管理。
+
 # 帮助
 
 使用：`sing-box help`

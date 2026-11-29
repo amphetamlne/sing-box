@@ -694,23 +694,30 @@ uninstall() {
     else
         ask string y "是否卸载 ${is_core_name}? [y]:"
     fi
-    manage stop &>/dev/null
-    manage disable &>/dev/null
-    rm -rf $is_core_dir $is_log_dir $is_sh_bin ${is_sh_bin/$is_core/sb}
-    if [[ $is_systemd ]]; then
-        rm -f /lib/systemd/system/$is_core.service
-    elif [[ $is_openrc ]]; then
-        rm -f /etc/init.d/$is_core
-    fi
-    sed -i "/$is_core/d" /root/.bashrc
-    # uninstall caddy; 2 is ask result
-    if [[ $REPLY == '2' ]]; then
-        manage stop caddy &>/dev/null
-        manage disable caddy &>/dev/null
+    if [[ $is_compose ]]; then
+        [[ $REPLY == '2' ]] && compose_uninstall 1 || compose_uninstall
+        rm -rf $is_core_dir $is_log_dir $is_sh_bin ${is_sh_bin/$is_core/sb}
+        sed -i "/$is_core/d" /root/.bashrc
+        [[ $REPLY == '2' ]] && rm -rf $is_caddy_dir
+    else
+        manage stop &>/dev/null
+        manage disable &>/dev/null
+        rm -rf $is_core_dir $is_log_dir $is_sh_bin ${is_sh_bin/$is_core/sb}
         if [[ $is_systemd ]]; then
-            rm -rf $is_caddy_dir $is_caddy_bin /lib/systemd/system/caddy.service
+            rm -f /lib/systemd/system/$is_core.service
         elif [[ $is_openrc ]]; then
-            rm -rf $is_caddy_dir $is_caddy_bin /etc/init.d/caddy
+            rm -f /etc/init.d/$is_core
+        fi
+        sed -i "/$is_core/d" /root/.bashrc
+        # uninstall caddy; 2 is ask result
+        if [[ $REPLY == '2' ]]; then
+            manage stop caddy &>/dev/null
+            manage disable caddy &>/dev/null
+            if [[ $is_systemd ]]; then
+                rm -rf $is_caddy_dir $is_caddy_bin /lib/systemd/system/caddy.service
+            elif [[ $is_openrc ]]; then
+                rm -rf $is_caddy_dir $is_caddy_bin /etc/init.d/caddy
+            fi
         fi
     fi
     [[ $is_install_sh ]] && return # reinstall
@@ -754,7 +761,9 @@ manage() {
         is_do_name_msg=$is_core_name
         ;;
     esac
-    if [[ $is_systemd ]]; then
+    if [[ $is_compose ]]; then
+        compose_manage $is_do $2 2>/dev/null
+    elif [[ $is_systemd ]]; then
         systemctl $is_do $is_do_name 2>/dev/null
     elif [[ $is_openrc ]]; then
         case $is_do in
@@ -771,7 +780,15 @@ manage() {
     fi
     [[ $is_test_run && ! $is_new_install ]] && {
         sleep 2
-        if [[ ! $(pgrep -f $is_run_bin) ]]; then
+        local is_running=
+        if [[ $is_compose ]]; then
+            local svc=$is_do_name
+            [[ $svc != "caddy" ]] && svc=sing-box
+            compose_service_running $svc && is_running=1
+        else
+            [[ $(pgrep -f $is_run_bin) ]] && is_running=1
+        fi
+        if [[ ! $is_running ]]; then
             is_run_fail=${is_do_name_msg,,}
             [[ ! $is_no_manage_msg ]] && {
                 msg
@@ -1312,13 +1329,20 @@ get() {
         is_host_dns=$(_wget -qO- --header="accept: application/dns-json" "https://one.one.one.one/dns-query?name=$host&type=$is_dns_type")
         ;;
     install-caddy)
-        _green "\n安装 Caddy 实现自动配置 TLS.\n"
-        load download.sh
-        download caddy
-        load systemd.sh
-        install_service caddy &>/dev/null
-        is_caddy=1
-        _green "安装 Caddy 成功.\n"
+        if [[ $is_compose ]]; then
+            [[ ! -f $is_caddyfile ]] && caddy_config new
+            compose_manage start caddy &>/dev/null
+            is_caddy=1
+            _green "\n已启用 Caddy 容器实现自动配置 TLS.\n"
+        else
+            _green "\n安装 Caddy 实现自动配置 TLS.\n"
+            load download.sh
+            download caddy
+            load systemd.sh
+            install_service caddy &>/dev/null
+            is_caddy=1
+            _green "安装 Caddy 成功.\n"
+        fi
         ;;
     reinstall)
         is_install_sh=$(cat $is_sh_dir/install.sh)
@@ -1326,38 +1350,70 @@ get() {
         bash <<<$is_install_sh
         ;;
     test-run)
-        if [[ $is_systemd ]]; then
-            systemctl list-units --full -all &>/dev/null
-            [[ $? != 0 ]] && {
-                _yellow "\n无法执行测试, 请检查 systemctl 状态.\n"
-                return
-            }
-        fi
-        is_no_manage_msg=1
-        if [[ ! $(pgrep -f $is_core_bin) ]]; then
-            _yellow "\n测试运行 $is_core_name ..\n"
-            manage start &>/dev/null
-            if [[ $is_run_fail == $is_core ]]; then
-                _red "$is_core_name 运行失败信息:"
-                $is_core_bin run -c $is_config_json -C $is_conf_dir
-            else
-                _green "\n测试通过, 已启动 $is_core_name ..\n"
-            fi
-        else
-            _green "\n$is_core_name 正在运行, 跳过测试\n"
-        fi
-        if [[ $is_caddy ]]; then
-            if [[ ! $(pgrep -f $is_caddy_bin) ]]; then
-                _yellow "\n测试运行 Caddy ..\n"
-                manage start caddy &>/dev/null
-                if [[ $is_run_fail == 'caddy' ]]; then
-                    _red "Caddy 运行失败信息:"
-                    $is_caddy_bin run --config $is_caddyfile
+        if [[ $is_compose ]]; then
+            is_no_manage_msg=1
+            if ! compose_service_running sing-box; then
+                _yellow "\n测试运行 $is_core_name ..\n"
+                manage start &>/dev/null
+                if [[ $is_run_fail == $is_core ]]; then
+                    _red "$is_core_name 运行失败信息:"
+                    compose_exec_core check -c $is_config_json -C $is_conf_dir
+                    compose_cmd logs --tail=30 sing-box
                 else
-                    _green "\n测试通过, 已启动 Caddy ..\n"
+                    _green "\n测试通过, 已启动 $is_core_name ..\n"
                 fi
             else
-                _green "\nCaddy 正在运行, 跳过测试\n"
+                _green "\n$is_core_name 正在运行, 跳过测试\n"
+            fi
+            if [[ $is_caddy ]]; then
+                if ! compose_service_running caddy; then
+                    _yellow "\n测试运行 Caddy ..\n"
+                    manage start caddy &>/dev/null
+                    if [[ $is_run_fail == 'caddy' ]]; then
+                        _red "Caddy 运行失败信息:"
+                        compose_exec_caddy validate --config $is_caddyfile --adapter caddyfile
+                        compose_cmd logs --tail=30 caddy
+                    else
+                        _green "\n测试通过, 已启动 Caddy ..\n"
+                    fi
+                else
+                    _green "\nCaddy 正在运行, 跳过测试\n"
+                fi
+            fi
+        else
+            if [[ $is_systemd ]]; then
+                systemctl list-units --full -all &>/dev/null
+                [[ $? != 0 ]] && {
+                    _yellow "\n无法执行测试, 请检查 systemctl 状态.\n"
+                    return
+                }
+            fi
+            is_no_manage_msg=1
+            if [[ ! $(pgrep -f $is_core_bin) ]]; then
+                _yellow "\n测试运行 $is_core_name ..\n"
+                manage start &>/dev/null
+                if [[ $is_run_fail == $is_core ]]; then
+                    _red "$is_core_name 运行失败信息:"
+                    $is_core_bin run -c $is_config_json -C $is_conf_dir
+                else
+                    _green "\n测试通过, 已启动 $is_core_name ..\n"
+                fi
+            else
+                _green "\n$is_core_name 正在运行, 跳过测试\n"
+            fi
+            if [[ $is_caddy ]]; then
+                if [[ ! $(pgrep -f $is_caddy_bin) ]]; then
+                    _yellow "\n测试运行 Caddy ..\n"
+                    manage start caddy &>/dev/null
+                    if [[ $is_run_fail == 'caddy' ]]; then
+                        _red "Caddy 运行失败信息:"
+                        $is_caddy_bin run --config $is_caddyfile
+                    else
+                        _green "\n测试通过, 已启动 Caddy ..\n"
+                    fi
+                else
+                    _green "\nCaddy 正在运行, 跳过测试\n"
+                fi
             fi
         fi
         ;;
@@ -1582,10 +1638,17 @@ update() {
         ;;
     esac
     [[ $2 ]] && is_new_ver=v${2#v}
+    [[ $is_compose && $is_update_name == 'caddy' ]] && is_new_ver=${2#v}
     [[ $is_run_ver == $is_new_ver ]] && {
         msg "\n自定义版本和当前 $is_show_name 版本一样, 无需更新.\n"
         exit
     }
+    if [[ $is_compose && $is_update_name != 'sh' ]]; then
+        msg "\n正在更新 $is_show_name 容器镜像...\n"
+        compose_update $is_update_name "$is_new_ver" || err "更新 $is_show_name 容器失败."
+        msg "更新成功!\n"
+        return
+    fi
     load download.sh
     if [[ $is_new_ver ]]; then
         msg "\n使用自定义版本更新 $is_show_name: $(_green $is_new_ver)\n"

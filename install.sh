@@ -41,9 +41,6 @@ cmd=$(type -P apt-get || type -P yum || type -P zypper || type -P apk)
 # systemd or openrc
 is_systemd=$(type -P systemctl)
 is_openrc=$(type -P rc-service)
-[[ ! $is_systemd && ! $is_openrc ]] && {
-    err "此系统缺少 ${yellow}(systemctl 或 rc-service)${none}, 请安装 systemd 或确认 OpenRC 已启用."
-}
 
 # wget installed or none
 is_wget=$(type -P wget)
@@ -126,11 +123,13 @@ msg() {
 
 # show help msg
 show_help() {
-    echo -e "Usage: $0 [-f xxx | -l | -p xxx | -v xxx | -h]"
+    echo -e "Usage: $0 [-f xxx | -l | -p xxx | -v xxx | --compose | --native | -h]"
     echo -e "  -f, --core-file <path>          自定义 $is_core_name 文件路径, e.g., -f /root/$is_core-linux-amd64.tar.gz"
     echo -e "  -l, --local-install             本地获取安装脚本, 使用当前目录"
     echo -e "  -p, --proxy <addr>              使用代理下载, e.g., -p http://127.0.0.1:2333"
     echo -e "  -v, --core-version <ver>        自定义 $is_core_name 版本, e.g., -v v1.8.13"
+    echo -e "      --compose                   使用 Docker Compose 部署 (caddy + sing-box)"
+    echo -e "      --native                    强制使用宿主机原生二进制与系统服务安装"
     echo -e "  -h, --help                      显示此帮助界面\n"
 
     exit 0
@@ -219,7 +218,7 @@ check_status() {
 
     # download file status
     if [[ $is_wget ]]; then
-        [[ ! -f $is_core_ok ]] && {
+        [[ ! $is_compose && ! -f $is_core_ok ]] && {
             msg err "下载 ${is_core_name} 失败"
             is_fail=1
         }
@@ -234,7 +233,7 @@ check_status() {
     else
         [[ ! $is_fail ]] && {
             is_wget=1
-            [[ ! $is_core_file ]] && download core &
+            [[ ! $is_compose && ! $is_core_file ]] && download core &
             [[ ! $local_install ]] && download sh &
             [[ $jq_not_found ]] && download jq &
             get_ip
@@ -283,6 +282,14 @@ pass_args() {
             is_core_ver=v${2//v/}
             shift 2
             ;;
+        --compose)
+            is_install_mode=compose
+            shift 1
+            ;;
+        --native)
+            is_install_mode=native
+            shift 1
+            ;;
         -h | --help)
             show_help
             ;;
@@ -314,12 +321,30 @@ exit_and_del_tmpdir() {
 main() {
 
     # check old version
-    [[ -f $is_sh_bin && -d $is_core_dir/bin && -d $is_sh_dir && -d $is_conf_dir ]] && {
+    [[ -f $is_sh_bin && -d $is_sh_dir && -d $is_conf_dir && (-d $is_core_dir/bin || -f $is_core_dir/.compose) ]] && {
         err "检测到脚本已安装, 如需重装请使用${green} ${is_core} reinstall ${none}命令."
     }
 
     # check parameters
     [[ $# -gt 0 ]] && pass_args $@
+
+    # detect install mode (compose vs native)
+    if [[ $is_install_mode == "compose" ]]; then
+        if ! (type -P docker &>/dev/null && docker compose version &>/dev/null && docker info &>/dev/null); then
+            err "未检测到可用的 Docker Compose 环境, 请先安装并启动 Docker."
+        fi
+        is_compose=1
+    elif [[ $is_install_mode == "native" ]]; then
+        [[ ! $is_systemd && ! $is_openrc ]] && {
+            err "此系统缺少 ${yellow}(systemctl 或 rc-service)${none}, 请安装 systemd 或确认 OpenRC 已启用."
+        }
+    else
+        if [[ ! $is_core_file ]] && type -P docker &>/dev/null && docker compose version &>/dev/null && docker info &>/dev/null; then
+            is_compose=1
+        elif [[ ! $is_systemd && ! $is_openrc ]]; then
+            err "此系统缺少 ${yellow}(systemctl 或 rc-service)${none}, 且未检测到可用的 Docker Compose 环境."
+        fi
+    fi
 
     # show welcome msg
     clear
@@ -329,12 +354,13 @@ main() {
 
     # start installing...
     msg warn "开始安装..."
+    [[ $is_compose ]] && msg warn "运行模式: ${yellow}Docker Compose (caddy + sing-box)${none}"
     [[ $is_core_ver ]] && msg warn "${is_core_name} 版本: ${yellow}$is_core_ver${none}"
     [[ $proxy ]] && msg warn "使用代理: ${yellow}$proxy${none}"
     # create tmpdir
     mkdir -p $tmpdir
     # if is_core_file, copy file
-    [[ $is_core_file ]] && {
+    [[ ! $is_compose && $is_core_file ]] && {
         cp -f $is_core_file $is_core_ok
         msg warn "${yellow}${is_core_name} 文件使用 > $is_core_file${none}"
     }
@@ -369,7 +395,7 @@ main() {
     fi
     # if wget installed. download core, sh, jq, get ip
     [[ $is_wget ]] && {
-        [[ ! $is_core_file ]] && download core &
+        [[ ! $is_compose && ! $is_core_file ]] && download core &
         [[ ! $local_install ]] && download sh &
         [[ $jq_not_found ]] && download jq &
         get_ip
@@ -411,15 +437,6 @@ main() {
         tar zxf $is_sh_ok -C $is_sh_dir
     fi
 
-    # create core bin dir
-    mkdir -p $is_core_dir/bin
-    # copy core file or unzip core zip file
-    if [[ $is_core_file ]]; then
-        cp -rf $tmpdir/testzip/* $is_core_dir/bin
-    else
-        tar zxf $is_core_ok --strip-components 1 -C $is_core_dir/bin
-    fi
-
     # add alias
     echo "alias sb=$is_sh_bin" >>/root/.bashrc
     echo "alias $is_core=$is_sh_bin" >>/root/.bashrc
@@ -431,26 +448,68 @@ main() {
     # jq
     [[ $jq_not_found ]] && mv -f $is_jq_ok /usr/bin/jq
 
-    # chmod
-    chmod +x $is_core_bin $is_sh_bin /usr/bin/jq ${is_sh_bin/$is_core/sb}
+    # create log dir and conf dir
+    mkdir -p $is_log_dir $is_conf_dir
 
-    # create log dir
-    mkdir -p $is_log_dir
+    if [[ $is_compose ]]; then
+        chmod +x $is_sh_bin /usr/bin/jq ${is_sh_bin/$is_core/sb}
 
-    # show a tips msg
-    msg ok "生成配置文件..."
+        is_caddy_dir=/etc/caddy
+        is_caddyfile=$is_caddy_dir/Caddyfile
+        is_caddy_conf=$is_caddy_dir/$author
+        is_http_port=80
+        is_https_port=443
 
-    # create service
-    load systemd.sh
-    is_new_install=1
-    install_service $is_core &>/dev/null
+        load compose.sh
+        load caddy.sh
 
-    # create condf dir
-    mkdir -p $is_conf_dir
+        cp -f $is_sh_dir/src/compose.yaml $is_compose_file
+        mkdir -p $is_core_dir/data
+        [[ ! -f $is_config_json ]] && echo '{}' >$is_config_json
+        [[ ! -f $is_caddyfile ]] && caddy_config new
 
-    load core.sh
-    # create a config
-    add hy2
+        [[ $is_core_ver ]] && compose_set_env SING_BOX_VERSION "$is_core_ver"
+        >$is_compose_flag
+
+        is_core_bin=compose_core_bin
+        is_caddy=1
+
+        msg warn "拉取 Docker 镜像..."
+        compose_cmd pull || {
+            msg err "拉取 Docker 镜像失败."
+            exit_and_del_tmpdir
+        }
+
+        msg ok "生成配置文件..."
+        is_new_install=1
+        load core.sh
+        add hy2
+        compose_cmd up -d
+    else
+        # create core bin dir
+        mkdir -p $is_core_dir/bin
+        # copy core file or unzip core zip file
+        if [[ $is_core_file ]]; then
+            cp -rf $tmpdir/testzip/* $is_core_dir/bin
+        else
+            tar zxf $is_core_ok --strip-components 1 -C $is_core_dir/bin
+        fi
+
+        # chmod
+        chmod +x $is_core_bin $is_sh_bin /usr/bin/jq ${is_sh_bin/$is_core/sb}
+
+        # show a tips msg
+        msg ok "生成配置文件..."
+
+        # create service
+        load systemd.sh
+        is_new_install=1
+        install_service $is_core &>/dev/null
+
+        load core.sh
+        # create a config
+        add hy2
+    fi
     # wait for background tasks (e.g., OpenRC service start)
     wait
     # remove tmp dir and exit.

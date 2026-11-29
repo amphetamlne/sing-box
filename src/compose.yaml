@@ -1,0 +1,31 @@
+services:
+  sing-box:
+    image: ghcr.io/sagernet/sing-box:${SING_BOX_VERSION:-latest}
+    container_name: sing-box
+    restart: unless-stopped
+    network_mode: host
+    security_opt:
+      - no-new-privileges:true
+    command: run -c /etc/sing-box/config.json -C /etc/sing-box/conf -D /var/lib/sing-box
+    volumes:
+      - /etc/sing-box/config.json:/etc/sing-box/config.json:ro
+      - /etc/sing-box/conf:/etc/sing-box/conf:ro
+      - /etc/sing-box/data:/var/lib/sing-box
+      - /var/log/sing-box:/var/log/sing-box
+
+  caddy:
+    image: caddy:${CADDY_VERSION:-2-alpine}
+    container_name: sing-box-caddy
+    restart: unless-stopped
+    network_mode: host
+    security_opt:
+      - no-new-privileges:true
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    volumes:
+      - /etc/caddy:/etc/caddy
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
