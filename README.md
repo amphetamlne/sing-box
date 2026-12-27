@@ -1,3 +1,5 @@
+[原生 H2Mux、优选 IP 池与 v2rayN 私人订阅](H2MUX.md)
+
 # 介绍
 
 最好用的 sing-box 一键安装脚本 & 管理脚本

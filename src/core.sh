@@ -334,6 +334,11 @@ create() {
         [[ $is_change || ! $json_str ]] && get protocol $2
         [[ $net == "reality" ]] && is_add_public_key=",outbounds:[{type:\"direct\"},{tag:\"public_key_$is_public_key\",type:\"direct\"}]"
         is_new_json=$(jq "{inbounds:[{tag:\"$is_config_name\",type:\"$is_protocol\",$is_listen,listen_port:$port,$json_str}]$is_add_public_key}" <<<{})
+        # Preserve opt-in when 233boy regenerates the same WS configuration.
+        if [[ $is_protocol == vless && -f $is_json_file ]] &&
+            jq -e 'any(.inbounds[]; .type=="vless" and .transport.type=="ws" and .multiplex.enabled==true)' "$is_json_file" >/dev/null; then
+            is_new_json=$(jq '(.inbounds[] | select(.transport.type=="ws") | .multiplex.enabled) = true' <<<"$is_new_json") || return 1
+        fi
         [[ $is_test_json ]] && return # tmp test
         # only show json, dont save to file.
         [[ $is_gen ]] && {

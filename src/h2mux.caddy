@@ -1,0 +1,10 @@
+handle /profiles/v2rayn {
+    header Cache-Control "private, no-store"
+    header X-Content-Type-Options "nosniff"
+    basic_auth {
+        reader BCRYPT_HASH
+    }
+    root * /etc/sing-box/h2mux
+    rewrite * /nodes.txt
+    file_server
+}
