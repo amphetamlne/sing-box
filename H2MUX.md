@@ -65,3 +65,43 @@ LA-H2Mux-01 等名称，TLS 端口固定为 443，保持 WS Host、路径和 SNI
 对照时固定入口 IP、文件哈希、并发、限速与请求数，交错测试，记录主代理、旧复用服务和
 Caddy 的 CPU 时间总和。共享主机的 CPU 包含其他业务。实测出现 CPU 时间下降但下载速度
 与时延随时段波动的情况。三项改善没有稳定复现前保留旧服务，并检查有无其他客户端依赖。
+
+## P2 每日发现候选地址
+
+服务器只检查自己运营的 Cloudflare 代理域名。使用官方 https://www.cloudflare.com/ips-v4
+校验 DNS 返回的 IPv4 归属，不枚举地址段。保留三个手工验证过的入口，再从至少三个
+域名的 A 记录各取一个通过验证的不同 /24 候选。按周轮换同一域名下的地址。
+这只是增加多样性，不能证明地址位于不同机房，也不代表用户所在地的速度。
+
+1. 安装本分支的 src/h2mux_pool.py 到 /etc/sing-box/sh/src/，与 h2mux.py 放在一起。
+   需要 Python 3.9+、curl、systemd 和运行中的原生 WS 入口。只适用于自有 HTTPS
+   订阅站点在服务器回环 443 提供 /profiles/v2rayn 并对匿名访问返回 401 的部署。
+2. 在 root 独占的 /etc/sing-box/h2mux/pool.json 写入下列结构。端口、三个固定地址、
+   自有域名及回源站名都必须替换为实际值。先按上节发布原始三节点订阅。
+   不要在此文件填写订阅密码。
+
+```json
+{
+  "port": 12345,
+  "pins": ["<IP1>", "<IP2>", "<IP3>"],
+  "sources": ["edge.example.org", "api.example.net", "www.example.com"],
+  "origin": "origin.example.org"
+}
+```
+
+3. 手动运行 python3 -EB /etc/sing-box/sh/src/h2mux_pool.py 预览。每次最多验证
+   15 个地址，短时 sing-box 进程只在服务器回环上创建固定目的监听。验证每个候选
+   的 TLS、WS、VLESS 和 H2Mux 链路，再校验隧道内回源证书和匿名认证挑战。
+   不做下载带宽测试。每次运行后探测进程退出。
+4. 运行 python3 tests/test_pool.py。将 src/h2mux-pool.service 和 .timer 放入
+   /etc/systemd/system/，执行 systemctl daemon-reload 和 systemctl start h2mux-pool.service。
+   确认 last-success.json、认证回下载的六条节点、前后内容摘要和 previous.txt 后，
+   执行 systemctl enable --now h2mux-pool.timer。计划为北京时间每日 02:10 至 02:30。
+5. 范围来源、DNS 或候选校验失败时不会发布残缺列表。至少一个固定入口和三个新增候选
+   须可用。发布用文件锁和原子替换，相同内容不改写。手动维护前先停止计时器并确认
+   oneshot 已结束。如需回退，核实 previous.txt 是目标版本，再在同一目录以 0600
+   写入临时文件并原子替换 nodes.txt。保留定时器停用状态直到排除故障。
+
+候选进入服务器订阅后，要等客户端正常刷新并加载策略组，才参与本地 URLTest。
+本机选中普通节点时不会自动切入策略组。订阅刷新可能引起客户端内核重载。
+2026-12-27 实测服务端 1.14.1、桌面 7.25.6，当时的客户端使用每日更新周期。

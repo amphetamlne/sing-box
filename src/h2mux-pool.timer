@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily private H2Mux candidate refresh
+
+[Timer]
+OnCalendar=*-*-* 18:10:00 UTC
+RandomizedDelaySec=20m
+Persistent=false
+
+[Install]
+WantedBy=timers.target

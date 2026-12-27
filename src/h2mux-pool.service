@@ -1,0 +1,21 @@
+[Unit]
+Description=Validate private H2Mux candidates and refresh subscription
+After=network-online.target caddy.service sing-box.service
+ConditionPathExists=/etc/sing-box/h2mux/pool.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -EB /etc/sing-box/sh/src/h2mux_pool.py --apply
+UMask=0077
+TimeoutStartSec=120
+Nice=15
+CPUWeight=10
+CPUQuota=15%
+MemoryMax=96M
+Environment=GOMAXPROCS=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/sing-box/h2mux
+CapabilityBoundingSet=
