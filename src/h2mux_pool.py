@@ -68,6 +68,30 @@ def choose(groups, passed, week):
     return selected
 
 
+def stable_pool(groups, passed, old, minimum, maximum):
+    """Keep valid slots, prefer source and subnet diversity when filling holes."""
+    if not 5 <= minimum <= maximum <= 7:
+        raise ValueError("invalid dynamic pool size")
+    eligible = set(sum(groups, [])) & passed
+    size = min(maximum, len(eligible))
+    if size < minimum:
+        raise ValueError("insufficient verified candidates")
+    slots = [ip if ip in eligible else None for ip in old[:size]]
+    slots.extend([None] * (size - len(slots)))
+    owners = {ip: i for i, group in enumerate(groups) for ip in group}
+    for index, current in enumerate(slots):
+        if current:
+            continue
+        used = [ip for ip in slots if ip]
+        def priority(ip):
+            subnet = ip.rsplit(".", 1)[0]
+            return (any(other.rsplit(".", 1)[0] == subnet for other in used),
+                    sum(owners[other] == owners[ip] for other in used),
+                    ip not in old, ip)
+        slots[index] = min(eligible.difference(used), key=priority)
+    return slots
+
+
 def test_engine(ips, inbound, target):
     # Individual fixed-destination listeners, no general-purpose local proxy.
     host = hostname(inbound["transport"]["headers"]["host"])
@@ -143,7 +167,10 @@ def refresh(config, apply):
         passed = test_engine(ips, inbound, hostname(config["origin"]))
         if not passed.intersection(pins):
             raise RuntimeError("no working reference")
-        extra = choose(groups, passed, int(time.time() // 604800))
+        if "dynamic_max" in config or "dynamic_min" in config:
+            extra = stable_pool(groups, passed, old[3:], config["dynamic_min"], config["dynamic_max"])
+        else:
+            extra = choose(groups, passed, int(time.time() // 604800))
         data = sb.profiles(inbound, pins + extra)
         if path.read_bytes() != before or sb.select(sb.ROOT / "conf", config["port"])[2] != inbound:
             raise RuntimeError("concurrent change")

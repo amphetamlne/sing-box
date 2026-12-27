@@ -57,6 +57,38 @@ class Refresh(unittest.TestCase):
         with self.assertRaises(ValueError):
             pool.refresh(self.config, True)
 
+    def test_expand_preserve_and_fail_closed(self):
+        self.config.update(dynamic_min=5, dynamic_max=7)
+        extra = EXTRA + ["4.2.2.3", "9.9.8.1", "4.1.1.2", "8.8.5.5", "4.1.1.3"]
+        groups = [extra[:3], extra[3:6], extra[6:] + [extra[0]]]
+        pool.candidates.return_value = groups
+        pool.test_engine.return_value = set(PINS + extra)
+        pool.refresh(self.config, True)
+        data = self.path.read_bytes()
+        ips = pool.current_ips(data)
+        self.assertEqual(ips[:3], PINS)
+        self.assertEqual(len(set(ips)), 10)
+        pool.candidates.return_value = [g[::-1] for g in groups[::-1]]
+        pool.refresh(self.config, True)
+        self.assertEqual(self.path.read_bytes(), data)
+        pool.test_engine.return_value.remove(ips[4])
+        pool.refresh(self.config, True)
+        after = pool.current_ips(self.path.read_bytes())
+        self.assertEqual([i for i in range(10) if ips[i] != after[i]], [4])
+        pool.test_engine.return_value = set(PINS + extra[:5])
+        pool.refresh(self.config, True)
+        data = self.path.read_bytes()
+        self.assertEqual(len(pool.current_ips(data)), 8)
+        pool.test_engine.return_value.remove(extra[0])
+        with self.assertRaises(ValueError):
+            pool.refresh(self.config, True)
+        self.assertEqual(self.path.read_bytes(), data)
+
+    def test_limits(self):
+        for low, high in [(3, 7), (5, 8), (7, 5)]:
+            with self.assertRaises(ValueError):
+                pool.stable_pool([], set(), [], low, high)
+
     def test_rotation(self):
         groups = [[EXTRA[0], "9.9.9.8"], [EXTRA[1]], [EXTRA[2]]]
         good = set(sum(groups, []))
